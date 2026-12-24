@@ -19,15 +19,16 @@ For a release, change the version in `package.scm`, then:
 
 ```sh
 scm build.scm publish        # tests, builds, signs site/index
+./update-site.sh             # uploads site/, then copies it to the backup server
 ```
 
-and upload `site/`: first `site/packages/`, then `site/index`, so that the index
-never names an archive that is not there yet. A published version never changes; a
+It uploads the archives first and then `site/index`, so that the index never names an
+archive that is not there yet. A published version never changes; a
 mistake needs a new version, and `scm pkg withdraw <name>@<version> --to site` takes
 back the bad one.
 
 **Keep `site/` backed up.** The index is only there, and clients refuse an index
 with a lower serial number than the one they have seen.
 
-The index expires after 180 days: run `scm build.scm refresh` before that and
-upload `site/index`.
+The index expires after 180 days: run `scm build.scm refresh` before that,
+then `./update-site.sh`.
