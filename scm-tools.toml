@@ -1,0 +1,24 @@
+# Settings for `scm fmt` and `scm lint` in this repository.
+
+# generated: the fonts by dabscm's notes/gen-font.scm, the tutorial tests by
+# build.scm
+exclude = [
+  "dist/**",
+  "packages/*/lib/scm-fonts-*.sld",
+  "packages/*/tests/tests_tutorial_*.scm",
+]
+
+[format]
+width = 78
+# where the packages' libraries are, so that imports can be resolved
+library-path = [
+  "packages/data/lib",
+  "packages/geo/lib",
+  "packages/font-inter/lib",
+  "packages/font-roboto-slab/lib",
+  "packages/text-distance/lib",
+]
+
+[lint]
+# exported procedures of (scm ...) libraries need Syntax:/Library: docstrings
+docstring-libraries = ["scm"]

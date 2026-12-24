@@ -1,2 +1,3 @@
 /dist/
 /site/
+/packages/*/tests/tests_tutorial_*.scm

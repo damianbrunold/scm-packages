@@ -11,14 +11,17 @@
 ;; of the signing key (see scm pkg keygen). Then upload site/.
 
 (import (scheme base)
+        (scheme eval)
         (scheme file)
         (scheme process-context)
         (scheme read)
         (scheme write)
         (srfi 1)
         (srfi 13)
+        (srfi 18)
         (srfi 132)
         (scm fs)
+        (scm module)
         (scm package)
         (scm system))
 
@@ -79,44 +82,83 @@
   (string-join (map (lambda (n) (in "packages" n "lib")) all-names)
                (if windows? ";" ":")))
 
-(define (test-package name)
-  (let* ((dir (in "packages" name "tests"))
-         (files (if (directory-exists? dir)
-                    (filter (lambda (f)
-                              (and (string-prefix? "test" f)
-                                   (string-suffix? ".scm" f)))
-                            (list-sort string<? (directory-files dir)))
-                    '())))
-    (when (null? files) (fail name " has no tests"))
-    (for-each (lambda (file)
-                (for-each (lambda (runtime)
-                            (let* ((r (run-program/capture
-                                       (append (cdr runtime)
-                                               (list (join-path dir file)))
-                                       `((env
-                                          (("SCM_PACKAGE_PATH"
-                                            .
-                                            ,library-path)))
-                                         (work-dir ,dir))))
-                                   (output
-                                    (string-append (cadr r) (caddr r))))
-                              ;; the test runner exits with 0 also after failures
-                              (if (and (eqv? (car r) 0)
-                                       (string-contains output " OK")
-                                       (not
-                                        (string-contains-ci output "fail"))
-                                       (not
-                                        (string-contains-ci output "error")))
-                                  (say "  ok    " name "/" file " ("
-                                       (car runtime)
-                                       ")")
-                                  (begin
-                                    (say output)
-                                    (fail name "/" file " failed ("
-                                          (car runtime)
-                                          ")")))))
-                          runtimes))
-              files)))
+;; Every example of docs/*.md is a test: the generator of dabscm's own
+;; tutorials writes them to tests/tests_tutorial_<name>.scm (not in git).
+(define generate-tutorial-tests
+  (begin
+    (module-search-path! (cons dabscm (module-search-path)))
+    (eval 'generate-tutorial-tests (environment '(build tutorials)))))
+
+;; -> ((label command directory) ...)
+(define (package-tests name)
+  (let ((dir (in "packages" name "tests"))
+        (docs (in "packages" name "docs")))
+    (unless (directory-exists? dir) (fail name " has no tests"))
+    (when (directory-exists? docs) (generate-tutorial-tests docs dir))
+    (let
+        ((files (filter (lambda (f)
+                          (and (string-prefix? "test" f)
+                               (string-suffix? ".scm" f)))
+                        (list-sort string<? (directory-files dir)))))
+      (when (null? files) (fail name " has no tests"))
+      (append-map (lambda (file)
+                    (map (lambda (runtime)
+                           (list (string-append name "/" file " ("
+                                                (car runtime)
+                                                ")")
+                                 (append (cdr runtime)
+                                         (list (join-path dir file)))
+                                 dir))
+                         runtimes))
+                  files))))
+
+;; -> #f, or the output of the failed test
+(define (run-test t)
+  (let* ((r (run-program/capture (cadr t)
+                                 `((env
+                                    (("SCM_PACKAGE_PATH" . ,library-path)))
+                                   (work-dir ,(caddr t)))))
+         (output (string-append (cadr r) (caddr r))))
+    ;; the test runner exits with 0 also after failures
+    (and (not (and (eqv? (car r) 0)
+                   (string-contains output " OK")
+                   (not (string-contains output "FAIL"))))
+         output)))
+
+(define jobs 6)
+
+(define (test-packages names)
+  (let* ((tests (list->vector (append-map package-tests names)))
+         (next 0)
+         (failed '())
+         (lock (make-mutex)))
+    (define (locked thunk)
+      (mutex-lock! lock)
+      (let ((v (thunk)))
+        (mutex-unlock! lock)
+        v))
+    (define (work)
+      (let ((t (locked (lambda ()
+                         (and (< next (vector-length tests))
+                              (let ((t (vector-ref tests next)))
+                                (set! next (+ next 1))
+                                t))))))
+        (when t
+          (let ((output (guard (e (else "cannot run")) (run-test t))))
+            (locked (lambda ()
+                      (when output
+                        (set! failed (cons (car t) failed))
+                        (say output))
+                      (say (if output "  FAIL  " "  ok    ") (car t)))))
+          (work))))
+    (let
+        ((threads (map (lambda (i) (thread-start! (make-thread work)))
+                       (iota jobs))))
+      (for-each thread-join! threads))
+    (unless (null? failed)
+      (fail (length failed)
+            " failed: "
+            (string-join (reverse failed) ", ")))))
 
 ;; --- commands ----------------------------------------------------------------
 
@@ -140,7 +182,7 @@
     (if (null? new)
         (say "Nothing to publish: all versions are in site/ already.")
         (begin
-          (for-each test-package new)
+          (test-packages new)
           (let ((files (map build new)))
             (exit (pkg-command (append '("publish")
                                        files
@@ -157,9 +199,9 @@
   (for-each (lambda (n) (unless (member n all-names) (fail "no package " n)))
             names)
   (let ((names (in-order names)))
-    (cond ((string=? command "test") (for-each test-package names))
+    (cond ((string=? command "test") (test-packages names))
           ((string=? command "build")
-           (for-each test-package names)
+           (test-packages names)
            (for-each build names))
           ((string=? command "publish") (publish names))
           ((string=? command "refresh")
