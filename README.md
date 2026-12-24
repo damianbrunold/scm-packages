@@ -35,7 +35,7 @@ For a release, change the version in `package.scm`, then (with a dabscm that has
 of the packages' libraries built in, so 3.0.0 or later):
 
 ```sh
-scm build.scm publish        # tests, builds, signs site/index
+scm build.scm publish        # tests, builds, signs site/index, writes site/index.html
 ./update-site.sh             # uploads site/, then copies it to the backup server
 ```
 
@@ -43,6 +43,9 @@ It uploads the archives first and then `site/index`, so that the index never nam
 archive that is not there yet. A published version never changes; a
 mistake needs a new version, and `scm pkg withdraw <name>@<version> --to site` takes
 back the bad one.
+
+`site/index.html` is the list of packages for browsers, made from the index. After
+`scm pkg withdraw`, `scm build.scm page` writes it anew.
 
 **Keep `site/` backed up.** The index is only there, and clients refuse an index
 with a lower serial number than the one they have seen.

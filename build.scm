@@ -4,6 +4,7 @@
 ;;   scm build.scm build [name ...]     test, then make dist/<name>-<version>.slz
 ;;   scm build.scm publish [name ...]   test, build, and add to site/ the
 ;;                                      versions that are not there yet
+;;   scm build.scm page                 make site/index.html (publish does, too)
 ;;   scm build.scm refresh              sign site/index anew (every 180 days)
 ;;
 ;; Without names: all packages. The runtimes are those of the dabscm checkout
@@ -18,9 +19,11 @@
         (scheme write)
         (srfi 1)
         (srfi 13)
+        (only (srfi 14) char-set:digit)
         (srfi 18)
         (srfi 132)
         (scm fs)
+        (scm html builder)
         (scm module)
         (scm package)
         (scm system))
@@ -183,13 +186,150 @@
         (say "Nothing to publish: all versions are in site/ already.")
         (begin
           (test-packages new)
-          (let ((files (map build new)))
-            (exit (pkg-command (append '("publish")
-                                       files
-                                       (list "--to"
-                                             (in "site")
-                                             "--key-file"
-                                             key-file)))))))))
+          (let* ((files (map build new))
+                 (code (pkg-command (append
+                                     '("publish")
+                                     files
+                                     (list "--to"
+                                           (in "site")
+                                           "--key-file"
+                                           key-file)))))
+            (unless (eqv? code 0) (exit code)))))
+    (write-page)))
+
+;; --- the page for browsers -----------------------------------------------------
+
+(define style
+  "
+:root { color-scheme: light dark; --dim: light-dark(#5c5c58, #a5a5a0);
+  --line: light-dark(#dddcd6, #3b3b38); --box: light-dark(#f4f3ee, #262624); }
+body { font: 16px/1.55 system-ui, sans-serif; max-width: 46rem;
+  margin: 0 auto; padding: 2.5rem 1.25rem 4rem;
+  background: light-dark(#fff, #1b1b1a); color: light-dark(#1d1d1b, #ecebe6); }
+h1 { font-size: 1.7rem; margin: 0 0 .5rem; }
+h2 { font-size: 1.2rem; margin: 0; }
+h2 span, .meta { color: var(--dim); font-weight: normal; font-size: .9rem; }
+article { border-top: 1px solid var(--line); padding: 1.4rem 0; }
+article p { margin: .35rem 0; }
+code { font-family: ui-monospace, monospace; font-size: .9em; }
+pre { background: var(--box); padding: .6rem .8rem; border-radius: 6px;
+  overflow-x: auto; margin: .7rem 0; }
+.libraries code { display: inline-block; margin-right: .9rem; }
+")
+
+(define (text x)
+  (let ((o (open-output-string)))
+    (write x o)
+    (get-output-string o)))
+
+(define (size-text bytes)
+  (string-append (number->string (max 1 (round (/ bytes 1024)))) " KB"))
+
+(define (package-article p)
+  (let* ((name (package-field p 'name))
+         (version (package-field p 'version))
+         (file (string-append "packages/" name "-" version ".slz"))
+         (deps (package-field-list p 'depends)))
+    `(article (@ (id ,name))
+              (h2 ,name " " (span ,version))
+              (p ,(or (package-field p 'description) ""))
+              (pre (code "scm install " ,name))
+              (p (@ (class "libraries"))
+                 ,@(append-map (lambda (l) (list `(code ,(text l)) " "))
+                               (package-field-list p 'libraries)))
+              (p (@ (class "meta"))
+                 ,(string-join (append (list
+                                        (string-append
+                                         "Licence "
+                                         (or (package-field p 'license)
+                                             "not stated"))
+                                        (string-append
+                                         "published "
+                                         (string-take
+                                          (package-field p 'published)
+                                          10)))
+                                       (if
+                                        (package-field p 'dabscm)
+                                        (list
+                                         (string-append
+                                          "for dabscm "
+                                          (package-field p 'dabscm)
+                                          " or later"))
+                                        '())
+                                       (if
+                                        (pair? deps)
+                                        (list
+                                         (string-append
+                                          "needs "
+                                          (string-join (map car deps) ", ")))
+                                        '()))
+                               " · ")
+                 " · "
+                 (a (@ (href ,file))
+                    "archive, "
+                    ,(size-text (package-field p 'size)))))))
+
+;; the newest version of each package that is not withdrawn: the index lists
+;; the versions of a package together
+(define (newest packages)
+  (let ((usable (remove (lambda (p) (package-field p 'withdrawn)) packages)))
+    (filter-map (lambda (name)
+                  (let
+                      ((versions (filter
+                                  (lambda (p)
+                                    (string=? (package-field p 'name) name))
+                                  usable)))
+                    (fold (lambda (p best) (if (newer? p best) p best))
+                          (car versions)
+                          (cdr versions))))
+                (delete-duplicates (map (lambda (p) (package-field p 'name))
+                                        usable)))))
+
+(define (newer? p q)
+  (define (numbers p)
+    (map string->number
+         (string-tokenize (package-field p 'version) char-set:digit)))
+  (let loop ((a (numbers p))
+             (b (numbers q)))
+    (cond ((or (null? a) (null? b)) (pair? a))
+          ((= (car a) (car b)) (loop (cdr a) (cdr b)))
+          (else (> (car a) (car b))))))
+
+(define (write-page)
+  (let
+      ((packages (newest (read-repository
+                          (make-repository
+                           "site"
+                           (in "site")
+                           (list (signing-key-public key-file)))))))
+    (call-with-output-file (in "site" "index.html")
+      (lambda (port)
+        (write-string "<!doctype html>\n" port)
+        (write-string (html->string `(html
+                                      (@ (lang "en"))
+                                      (head
+                                       (meta (@ (charset "utf-8")))
+                                       (meta
+                                        (@
+                                         (name "viewport")
+                                         (content
+                                          "width=device-width, initial-scale=1")))
+                                       (title "dabscm packages")
+                                       (style ,(raw style)))
+                                      (body
+                                       (h1 "dabscm packages")
+                                       (p
+                                        "Scheme libraries for dabscm, for its Java, C# and native "
+                                        "implementations. Install one with "
+                                        (code "scm install <name>")
+                                        ", or list them with "
+                                        (code "scm pkg search")
+                                        ". dabscm checks every download against the signed "
+                                        (a (@ (href "index")) "index")
+                                        ".")
+                                       ,@(map package-article packages))))
+                      port)))
+    (say "Wrote site/index.html: " (length packages) " packages")))
 
 (let* ((args script-arguments)
        (command (if (pair? args) (car args) ""))
@@ -204,11 +344,12 @@
            (test-packages names)
            (for-each build names))
           ((string=? command "publish") (publish names))
+          ((string=? command "page") (write-page))
           ((string=? command "refresh")
            (exit (pkg-command (list "refresh"
                                     (in "site")
                                     "--key-file"
                                     key-file))))
           (else (say
-                 "usage: scm build.scm test|build|publish [name ...] | refresh")
+                 "usage: scm build.scm test|build|publish [name ...] | page | refresh")
                 (exit 2)))))
