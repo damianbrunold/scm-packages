@@ -4,7 +4,8 @@
 ;;   scm build.scm build [name ...]     test, then make dist/<name>-<version>.slz
 ;;   scm build.scm publish [name ...]   test, build, and add to site/ the
 ;;                                      versions that are not there yet
-;;   scm build.scm page                 make site/index.html (publish does, too)
+;;   scm build.scm page                 make site/index.html and site/docs, the
+;;                                      documentation (publish does, too)
 ;;   scm build.scm refresh              sign site/index anew (every 180 days)
 ;;
 ;; Without names: all packages. The runtimes are those of the dabscm checkout
@@ -26,7 +27,8 @@
         (scm html builder)
         (scm module)
         (scm package)
-        (scm system))
+        (scm system)
+        (scm zip))
 
 (define base (directory-name (absolute-path script-name)))
 (define (in . parts) (apply join-path base parts))
@@ -87,10 +89,12 @@
 
 ;; Every example of docs/*.md is a test: the generator of dabscm's own
 ;; tutorials writes them to tests/tests_tutorial_<name>.scm (not in git).
+(module-search-path! (cons* base dabscm (module-search-path)))
 (define generate-tutorial-tests
-  (begin
-    (module-search-path! (cons dabscm (module-search-path)))
-    (eval 'generate-tutorial-tests (environment '(build tutorials)))))
+  (eval 'generate-tutorial-tests (environment '(build tutorials))))
+(define package-page (eval 'package-page (environment '(pages))))
+(define write-documentation
+  (eval 'write-documentation (environment '(pages))))
 
 ;; -> ((label command directory) ...)
 (define (package-tests name)
@@ -167,8 +171,22 @@
 
 (define (build name)
   (let ((file (build-package (in "packages" name) (in "dist"))))
+    ;; dabscm before 3.2.0 leaves docs/ and examples/ out
+    (when
+        (and (directory-exists? (in "packages" name "docs"))
+             (not (any (lambda (entry)
+                         (string-prefix? (string-append name "/docs/") entry))
+                       (entry-names file))))
+      (delete-file file)
+      (fail "the archive has no documentation: this needs dabscm 3.2.0"))
     (say "  built " (base-name file))
     file))
+
+(define (entry-names file)
+  (let* ((zip (open-input-zip-file file))
+         (names (zip-entry-names zip)))
+    (close-input-zip zip)
+    names))
 
 (define key-file
   (or (get-environment-variable "SCM_PACKAGE_KEY")
@@ -234,6 +252,8 @@ pre { background: var(--box); padding: .6rem .8rem; border-radius: 6px;
               (h2 ,name " " (span ,version))
               (p ,(or (package-field p 'description) ""))
               (pre (code "scm install " ,name))
+              (p (a (@ (href ,(string-append "docs/" (package-page name))))
+                    "Documentation"))
               (p (@ (class "libraries"))
                  ,@(append-map (lambda (l) (list `(code ,(text l)) " "))
                                (package-field-list p 'libraries)))
@@ -295,13 +315,28 @@ pre { background: var(--box); padding: .6rem .8rem; border-radius: 6px;
           ((= (car a) (car b)) (loop (cdr a) (cdr b)))
           (else (> (car a) (car b))))))
 
+;; site/ as users see it. Its name lets it have libraries named (scm ...).
+(define (site-repository)
+  (make-repository "dabscm" (in "site") (list (signing-key-public key-file))))
+
+;; site/docs, from the published archives, not from packages/: what is changed
+;; there may not be published yet
+(define (write-docs packages)
+  (let ((root (mktempdir)))
+    (package-repositories (list (site-repository))
+                          (lambda ()
+                            (install-packages
+                             root
+                             (map (lambda (p) (package-field p 'name))
+                                  packages))))
+    (write-documentation root packages
+                         (in "site" "docs")
+                         (join-path dabscm "documentation" "assets"))
+    (delete-directory root)))
+
 (define (write-page)
-  (let
-      ((packages (newest (read-repository
-                          (make-repository
-                           "site"
-                           (in "site")
-                           (list (signing-key-public key-file)))))))
+  (let ((packages (newest (read-repository (site-repository)))))
+    (write-docs packages)
     (call-with-output-file (in "site" "index.html")
       (lambda (port)
         (write-string "<!doctype html>\n" port)
@@ -329,7 +364,9 @@ pre { background: var(--box); padding: .6rem .8rem; border-radius: 6px;
                                         ".")
                                        ,@(map package-article packages))))
                       port)))
-    (say "Wrote site/index.html: " (length packages) " packages")))
+    (say "Wrote site/index.html and site/docs: "
+         (length packages)
+         " packages")))
 
 (let* ((args script-arguments)
        (command (if (pair? args) (car args) ""))

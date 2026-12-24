@@ -1,5 +1,5 @@
 (package (name "geo")
-         (version "1.0.0")
+         (version "1.0.1")
          (description "Features, polygons, shapefiles, topology, TopoJSON")
          (license "MIT")
          (dabscm "3.0.0")
