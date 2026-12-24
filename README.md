@@ -10,6 +10,8 @@ The packages of the [dabscm](../dabscm) package repository
 | [font-inter](packages/font-inter/README.md) | the font Inter, Regular and Black |
 | [font-roboto-slab](packages/font-roboto-slab/README.md) | the font Roboto Slab, Regular and Bold |
 | [text-distance](packages/text-distance/README.md) | edit distance and closest matches of strings |
+| [exif](packages/exif/README.md) | EXIF data of photos: read, change, remove |
+| [audio-tags](packages/audio-tags/README.md) | tags, covers and duration of MP3, FLAC, M4A and Ogg files |
 
 The first four were part of dabscm until 2.64.1 and need dabscm 3.0.0.
 

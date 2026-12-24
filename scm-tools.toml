@@ -17,6 +17,8 @@ library-path = [
   "packages/font-inter/lib",
   "packages/font-roboto-slab/lib",
   "packages/text-distance/lib",
+  "packages/exif/lib",
+  "packages/audio-tags/lib",
 ]
 
 [lint]
